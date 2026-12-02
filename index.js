@@ -1,5 +1,11 @@
 'use strict';
 
+const defaultRequestOptions = {
+    containerName: "FNS_SBER_IP_IVANOV_02.12.2026_1530",
+    distinguishedName: String.raw`2.5.4.3=\"ООО \"\"ПОЭМА\"\"\", 2.5.4.4=Пушкин, 2.5.4.42=Александр Сергеевич, 2.5.4.6=RU, 2.5.4.8=г. МОСКВА, 2.5.4.7=МОСКВА, 2.5.4.9=\"ул МНЁВИКИ, Д 18, ПОМЕЩ 1П\", 2.5.5.10=\"ООО \"\"ПОЭМА\"\"\", 2.5.4.12=, 1.2.643.100.1=8266499682089, 1.2.643.100.3=05794913511, 1.2.643.3.131.1.1=631516206732, 1.2.643.100=325489231, 1.8.840.113549.1.9.1=test@mail.com`,
+    isNeedToLocalInstall: false,
+};
+
 const distinguishedNameInput = document.getElementById('distinguished-name');
 const requestForm = document.getElementById('request-form');
 const containerNameInput = document.getElementById('container-name');
@@ -8,10 +14,19 @@ const createButton = document.getElementById('create-request');
 const readButton = document.getElementById('read-certificates');
 const output = document.getElementById('output');
 
+containerNameInput.defaultValue = defaultRequestOptions.containerName;
+distinguishedNameInput.defaultValue = defaultRequestOptions.distinguishedName;
+localInstallSwitch.defaultChecked = defaultRequestOptions.isNeedToLocalInstall;
+document.getElementById('container-name-example').textContent = defaultRequestOptions.containerName;
+
+// Загрузчик начинает работу при открытии страницы. Обработчики формы ждут его готовности.
 window.cadesplugin?.catch?.(() => {});
+
+// Чтение сертификатов. Нам нужны сертификаты из доступных ключевых контейнеров.
 
 function readCertificates() {
     return window.cadesplugin.async_spawn(function* () {
+        // Открываем хранилище сертификатов в контейнерах закрытых ключей.
         const store = yield window.cadesplugin.CreateObjectAsync('CAdESCOM.Store');
         yield store.Open(window.cadesplugin.CADESCOM_CONTAINER_STORE);
 
@@ -20,6 +35,7 @@ function readCertificates() {
             const count = yield certificates.Count;
             const result = [];
 
+            // Коллекция КриптоПро нумеруется с 1. Серийный номер берём у самого сертификата.
             for (let index = count; index > 0; index--) {
                 const certificate = yield certificates.Item(index);
                 result.push({
@@ -33,25 +49,13 @@ function readCertificates() {
             }
             return {count, certificates: result};
         } finally {
+            // Закрываем хранилище и при успешном чтении, и при ошибке плагина.
             yield store.Close();
         }
     });
 }
 
-function encodeSubjectSignTool(name) {
-    const shortName = Array.from(name).slice(0, 127).join('');
-    const bytes = new TextEncoder().encode(shortName);
-    const length = bytes.length;
-    const header = [0x0c];
-    if (length < 0x80) {
-        header.push(length);
-    } else if (length <= 0xff) {
-        header.push(0x81, length);
-    } else {
-        header.push(0x82, length >> 8, length & 0xff);
-    }
-    return btoa(String.fromCharCode(...header, ...bytes));
-}
+// Тестирование. Читаем Subject из PKCS#10, который вернул плагин, и сравниваем значения по OID.
 
 function* readDerElements(bytes) {
     let offset = 0;
@@ -196,20 +200,40 @@ function checkRequestSubject(request, dn) {
     }
 }
 
+// Генерация запроса PKCS#10. Настраиваем ключ, заполняем Subject и формируем запрос через КриптоПро.
+
+function encodeSubjectSignTool(name) {
+    const shortName = Array.from(name).slice(0, 127).join('');
+    const bytes = new TextEncoder().encode(shortName);
+    const length = bytes.length;
+    const header = [0x0c];
+    if (length < 0x80) {
+        header.push(length);
+    } else if (length <= 0xff) {
+        header.push(0x81, length);
+    } else {
+        header.push(0x82, length >> 8, length & 0xff);
+    }
+    return btoa(String.fromCharCode(...header, ...bytes));
+}
+
 // Флаг isNeedToLocalInstall управляет составом запроса: при true в PKCS#10 добавляется OID 1.2.643.100.114 со значением 1.
 function createCertRequest({containerName, distinguishedName, isNeedToLocalInstall = false}) {
     return window.cadesplugin.async_spawn(function* () {
-        // Получаем информацию о CSP
+        // About нужен для настройки фильтров носителей и чтения сведений о криптопровайдере.
         const oAbout = yield window.cadesplugin.CreateObjectAsync('CAdESCOM.About');
-        // 1. Ограничиваемся ТОЛЬКО физическими токенами и смарт-картами (не реестр и не диски)
+        // Выбираем носители с интерфейсом смарт-карты для создания контейнера.
         yield oAbout.MediaFilter(window.cadesplugin.MEDIA_TYPE_SCARD);
 
+        // По шаблону имён отбираем считыватели, поддерживаемые в этом сценарии.
         yield oAbout.ReaderFilter(
             window.cadesplugin.ENABLE_ANY_CARRIER_TYPE,
             0,
             '.*(rutoken_ecp|rutoken_crypt|pkcs11_rutoken|rutoken_lt|IC_VPN|pkcs11_esmarttoken_gost|MSkey|pkcs11_jacarta_gost|JACARTA|JACARTA_LT|ETOKEN_JAVA).*',
         );
 
+        // Для провайдера ГОСТ Р 34.10-2012 типа 80 проверяем основную версию.
+        // Имя и версия понадобятся для расширения SubjectSignTool.
         const cspName = yield oAbout.CSPName(80);
         const cspVersion = yield oAbout.CSPVersion('', 80);
         const major = yield cspVersion.MajorVersion;
@@ -221,6 +245,7 @@ function createCertRequest({containerName, distinguishedName, isNeedToLocalInsta
         const minor = yield cspVersion.MinorVersion;
         const sCSPName = (cspName.startsWith('Crypto-Pro') ? 'СКЗИ: "КриптоПро CSP"' : cspName) + ` версия ` + major + `.` + minor;
 
+        // Задаём параметры ключа и имя контейнера, которое передал вызывающий код.
         const PKey = yield window.cadesplugin.CreateObjectAsync('X509Enrollment.CX509PrivateKey');
 
         yield PKey.propset_ProviderName('Crypto-Pro GOST R 34.10-2012 Cryptographic Service Provider');
@@ -231,14 +256,17 @@ function createCertRequest({containerName, distinguishedName, isNeedToLocalInsta
 
         const CertificateRequestPkcs10 = yield window.cadesplugin.CreateObjectAsync('X509Enrollment.CX509CertificateRequestPkcs10');
 
+        // Инициализируем запрос для текущего пользователя с этим ключом.
         yield CertificateRequestPkcs10.InitializeFromPrivateKey(0x1, PKey, '');
 
         const DistinguishedName = yield window.cadesplugin.CreateObjectAsync('X509Enrollment.CX500DistinguishedName');
 
+        // Просим КриптоПро закодировать переданную строку DN и используем её как Subject.
         yield DistinguishedName.Encode(distinguishedName);
 
         yield CertificateRequestPkcs10.propset_Subject(DistinguishedName);
 
+        // В KeyUsage запрашиваем цифровую подпись, неотказуемость и шифрование ключей и данных.
         const KeyUsageExtension = yield window.cadesplugin.CreateObjectAsync('X509Enrollment.CX509ExtensionKeyUsage');
         const CERT_DATA_ENCIPHERMENT_KEY_USAGE = 0x10;
         const CERT_KEY_ENCIPHERMENT_KEY_USAGE = 0x20;
@@ -253,7 +281,7 @@ function createCertRequest({containerName, distinguishedName, isNeedToLocalInsta
         );
 
         const extensions = yield CertificateRequestPkcs10.X509Extensions;
-        // ========== Добавление SubjectSignTool (OID 1.2.643.100.111) ==========
+        // В SubjectSignTool (1.2.643.100.111) записываем имя и версию криптопровайдера как DER UTF8String.
 
         var oOID = yield window.cadesplugin.CreateObjectAsync('X509Enrollment.CObjectId');
         yield oOID.InitializeFromValue('1.2.643.100.111');
@@ -264,14 +292,15 @@ function createCertRequest({containerName, distinguishedName, isNeedToLocalInsta
         var XCN_CRYPT_STRING_BASE64 = 0x1;
         yield oSubjectSignTool.Initialize(oOID, 0x1, base64String);
         yield extensions.Add(oSubjectSignTool);
-        // ========== Конец добавления SubjectSignTool ==========
+        // Флаг сценария локальной установки добавляет в запрос IdentificationKind.
         if (isNeedToLocalInstall) {
             var oOID114 = yield window.cadesplugin.CreateObjectAsync('X509Enrollment.CObjectId');
             yield oOID114.InitializeFromValue('1.2.643.100.114');
 
             var oExt114 = yield window.cadesplugin.CreateObjectAsync('X509Enrollment.CX509Extension');
 
-            // ASN.1 INTEGER 1: тег 0x02, длина 0x01, значение 0x01 -> base64 “AgEB”
+            // IdentificationKind = 1 означает удалённую идентификацию с квалифицированной ЭП.
+            // Значение передаём как DER INTEGER в Base64.
             var intBytes = [0x02, 0x01, 0x01];
             var base64Int = btoa(String.fromCharCode.apply(null, new Uint8Array(intBytes)));
 
@@ -284,18 +313,23 @@ function createCertRequest({containerName, distinguishedName, isNeedToLocalInsta
 
         yield Enroll.InitializeFromRequest(CertificateRequestPkcs10);
 
+        // КриптоПро формирует подписанный PKCS#10 и отдаёт Base64 с заголовком запроса.
         const certReq = yield Enroll.CreateRequest(window.cadesplugin.XCN_CRYPT_STRING_BASE64HEADER);
 
+        // Возвращаем полное имя контейнера, которое назначил криптопровайдер.
         const containerPath = yield PKey.UniqueContainerName;
 
         return {
             certificateRequest: certReq,
             containerName,
             containerPath,
+            // Сверку выполняем по готовому PKCS#10 в JavaScript.
             subjectCheck: checkRequestSubject(certReq, distinguishedName),
         };
     });
 }
+
+// Интерфейс. Запускаем операции с формы и показываем их результат.
 
 async function showResult(progress, errorLabel, operation) {
     createButton.disabled = true;

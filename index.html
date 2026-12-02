@@ -33,17 +33,16 @@
         <h1>Проверка расширения CAdES</h1>
         <form id="request-form">
             <label for="container-name">Имя контейнера</label>
-            <input id="container-name" type="text" value="FNS_SBER_IP_IVANOV_02.12.2026_1530"
-                required pattern="[A-Za-z0-9._\-]+"
+            <input id="container-name" type="text" required pattern="[A-Za-z0-9._\-]+"
                 title="Латинские буквы, цифры и символы . _ -" aria-describedby="container-name-hint"
                 autocomplete="off" autocapitalize="off" spellcheck="false">
             <p id="container-name-hint">
                 Латинские буквы, цифры и символы <code>.</code>, <code>_</code>, <code>-</code>.
                 Проверка формата необязательна для создания запроса и добавлена в форму для удобства.
-                Пример имени для ИП по формату приложения — <code>FNS_SBER_IP_IVANOV_02.12.2026_1530</code>.
+                Пример имени для ИП по формату приложения — <code id="container-name-example"></code>.
             </p>
             <label for="distinguished-name">Имя субъекта (DN)</label>
-            <textarea id="distinguished-name" rows="5" spellcheck="false">2.5.4.3=\"ООО \"\"ПОЭМА\"\"\", 2.5.4.4=Пушкин, 2.5.4.42=Александр Сергеевич, 2.5.4.6=RU, 2.5.4.8=г. МОСКВА, 2.5.4.7=МОСКВА, 2.5.4.9=\"ул МНЁВИКИ, Д 18, ПОМЕЩ 1П\", 2.5.5.10=\"ООО \"\"ПОЭМА\"\"\", 2.5.4.12=, 1.2.643.100.1=8266499682089, 1.2.643.100.3=05794913511, 1.2.643.3.131.1.1=631516206732, 1.2.643.100=325489231, 1.8.840.113549.1.9.1=test@mail.com</textarea>
+            <textarea id="distinguished-name" rows="5" spellcheck="false"></textarea>
             <label class="local-install">
                 <input id="local-install" type="checkbox" role="switch">
                 Локальная установка сертификата
